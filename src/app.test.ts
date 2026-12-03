@@ -46,6 +46,8 @@ class FakeStaff implements IdentityProvider {
   requests: AuthorizationRequest[] = [];
   renewable = true;
   refreshed = 0;
+  /** The access token's claims each code is answered with, until one names a role to act as. */
+  access: (scope: string) => Record<string, unknown> = () => ({ roles: ['planner'] });
 
   async authorizationUrl(request: AuthorizationRequest): Promise<URL> {
     this.requests.push(request);
@@ -53,7 +55,7 @@ class FakeStaff implements IdentityProvider {
   }
 
   async exchange(): Promise<Tokens> {
-    return this.tokens();
+    return this.tokens(this.access(this.requests.at(-1)?.scope ?? ''));
   }
 
   async refresh(): Promise<Tokens> {
@@ -70,9 +72,9 @@ class FakeStaff implements IdentityProvider {
     return url;
   }
 
-  private tokens(): Tokens {
+  private tokens(access: Record<string, unknown> = { roles: ['planner'] }): Tokens {
     return {
-      grant: { accessToken: jwt({ roles: ['planner'] }), refreshToken: 'poi-refresh', expiresAt: clock + 5 * 60_000 },
+      grant: { accessToken: jwt(access), refreshToken: 'poi-refresh', expiresAt: clock + 5 * 60_000 },
       idToken: jwt({ sub: 'person', exp: (clock + 30 * 60_000) / 1000 }),
     };
   }
@@ -146,6 +148,31 @@ describe('logging in', () => {
     await browser.answer(await browser.request('/bff/login?returnUrl=%2Fplans&role=analyst'));
 
     expect(staff.requests.at(-1)?.scope).toBe('openid profile poi-api-dev act-as:analyst');
+  });
+
+  test('acts as the widest role held when staff gave none', async () => {
+    staff.access = (scope) => {
+      const asked = scope.match(/act-as:(\S+)/)?.[1];
+      return { roles: asked ? [asked] : [], eligible_roles: ['member', 'analyst', 'planner'] };
+    };
+    const browser = new Browser();
+
+    const retry = await browser.logIn('/plans');
+    const landing = await browser.answer(await browser.request(retry.headers.get('location')!));
+
+    expect(landing.headers.get('location')).toBe('/plans');
+    expect(staff.requests.map(({ scope, silent }) => [scope, silent])).toEqual([
+      ['openid profile poi-api-dev', false],
+      ['openid profile poi-api-dev act-as:planner', true],
+    ]);
+  });
+
+  test('leaves without a role someone holding none of poi\'s', async () => {
+    staff.access = () => ({ roles: [], eligible_roles: ['member', 'other'] });
+
+    const landing = await new Browser().logIn('/plans');
+
+    expect(landing.headers.get('location')).toBe('/plans');
   });
 
   test('refuses a role that is not one', async () => {

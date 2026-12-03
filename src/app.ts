@@ -25,6 +25,12 @@ const INTERACTION_REQUIRED = new Set([
 /** How poi names a role: staff refuses one the person does not hold, so only its shape is checked here. */
 const ROLE = /^[a-z][a-z-]*$/;
 
+/**
+ * poi's roles from the most it allows to the least, each allowing all the next one does. A person
+ * holding several, and asking for none, acts as the first of them they hold.
+ */
+const ROLES_BY_REACH = ['admin', 'planner', 'analyst'];
+
 /** Request headers the browser sends the BFF that an API must not get. */
 const HOP_HEADERS = ['cookie', 'authorization', 'host', 'connection', 'content-length', CSRF_HEADER];
 
@@ -41,7 +47,7 @@ export interface Dependencies {
  * each request on with it.
  *
  * - `/bff/login` and `/bff/callback`: the login, with staff, acting as the role `role` names, or as
- *   the only one the person holds when it names none. Asking again with another role while staff's
+ *   the widest of poi's roles the person holds when it names none. Asking again with another role while staff's
  *   session lasts needs no password, which is how a person switches roles.
  * - `/bff/me`: the claims of the person's tokens, which the SPA reads their roles from, and how
  *   many seconds the login has left.
@@ -168,6 +174,17 @@ export function createApp({ config, staff, sessions, now = Date.now }: Dependenc
       return c.redirect(`/sign-in-failed?${returnTo}`, 302);
     }
 
+    // Staff gives no role to someone holding several who asked for none: ask again, silently, as the widest.
+    const access = claimsOf(tokens.grant.accessToken);
+    const widest = strings(access['roles']).length === 0 ? widestOf(strings(access['eligible_roles'])) : null;
+    if (widest) {
+      const login = new URLSearchParams({ returnUrl: pending.returnUrl, role: widest, prompt: 'none' });
+      if (pending.uiLocales) {
+        login.set('ui_locales', pending.uiLocales);
+      }
+      return c.redirect(`/bff/login?${login}`, 302);
+    }
+
     // A new session for the logged-in person, so an id handed out before the login is worth nothing.
     sessions.end(session);
     const loggedInSession = sessions.open(config.sessionMaxMs);
@@ -257,4 +274,13 @@ function pathAfter(url: string, prefix: string): string {
 /** @returns `url` when it is a path within the SPA, or its root, so a link cannot send the browser off it */
 export function withinTheSpa(url: string | undefined): string {
   return url && url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\') ? url : '/';
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** @returns the role of poi's that allows the most among those held, null when none is one of them */
+function widestOf(held: string[]): string | null {
+  return ROLES_BY_REACH.find((role) => held.includes(role)) ?? null;
 }
