@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: poi-bff-dev
+    runtime: docker
+    plan: free
+    region: oregon
+    envVars:
+      - key: PORT
+        value: "10000"
+      # This service's own public URL, e.g. https://poi-bff-dev.onrender.com
+      - key: BFF_PUBLIC_URL
+        sync: false
+      # staff-dev's public URL, e.g. https://staff-dev.onrender.com
+      - key: STAFF_ISSUER
+        sync: false
+      - key: BFF_CLIENT_ID
+        value: poi-bff-dev
+      - key: BFF_CLIENT_SECRET
+        sync: false
+      # e.g. https://poi-dev.onrender.com/api/v1
+      - key: POI_API
+        sync: false
+      - key: POI_SCOPE
+        value: openid profile poi-api-dev
+      - key: SESSION_MAX
+        value: 9h
+      - key: SECURE_COOKIES
+        value: "true"
